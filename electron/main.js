@@ -13,7 +13,7 @@ const THEME_BACKGROUNDS = { light: '#E9ECEA', mist: '#CBD2CE', dark: '#161A18' }
 const DEFAULT_SETTINGS = {
   theme: 'mist',
   overlayOn: true,
-  autoFullscreen: true,
+  autoFullscreen: false,
   preset: 'fps',
   vignette: 0.4,
   sideMask: 0.25,
@@ -208,7 +208,10 @@ function readSettingsFile() {
 }
 
 function writeSettingsFile(patch) {
-  const next = Object.assign({}, settings, patch, { autoLaunch: getAutoLaunch() });
+  const next = Object.assign({}, settings, patch, {
+    autoLaunch: getAutoLaunch(),
+    schemaVersion: 2
+  });
   settings = next;
   try {
     fs.mkdirSync(path.dirname(settingsFilePath()), { recursive: true });
@@ -243,7 +246,13 @@ function setAutoLaunch(enabled) {
   return getAutoLaunch();
 }
 
-settings = Object.assign({}, DEFAULT_SETTINGS, readSettingsFile(), { autoLaunch: getAutoLaunch() });
+const storedSettings = readSettingsFile();
+// 旧版本默认“只在全屏显示”，升级后改为常驻显示；用户之后手动开启仍会保留。
+if (storedSettings.schemaVersion !== 2) storedSettings.autoFullscreen = false;
+settings = Object.assign({}, DEFAULT_SETTINGS, storedSettings, {
+  autoLaunch: getAutoLaunch(),
+  schemaVersion: 2
+});
 
 /* ---------- 窗口 ---------- */
 
