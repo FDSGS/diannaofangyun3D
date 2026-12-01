@@ -1,0 +1,82 @@
+{
+  "name": "calmsight",
+  "version": "1.1.0",
+  "description": "静视 · 3D 防晕辅助",
+  "main": "electron/main.js",
+  "author": "方城县破默网络科技工作室 <1316737309@qq.com>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/FDSGS/diannaofangyun3D.git"
+  },
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --publish never",
+    "dist:win": "electron-builder --win --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "dependencies": {
+    "koffi": "^2.9.0"
+  },
+  "build": {
+    "appId": "com.calmsight.app",
+    "productName": "CalmSight",
+    "copyright": "Copyright © 2026 李德胜 · 方城县破默网络科技工作室",
+    "artifactName": "${productName}-${version}-${arch}.${ext}",
+    "publish": {
+      "provider": "github",
+      "owner": "FDSGS",
+      "repo": "diannaofangyun3D"
+    },
+    "directories": {
+      "output": "release"
+    },
+    "icon": "assets/logo.png",
+    "afterPack": "build/after-pack.js",
+    "files": [
+      "electron/**/*",
+      "assets/**/*",
+      "index.html",
+      "overlay.html",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "extraResources": [
+        {
+          "from": "build/icon.ico",
+          "to": "icon.ico"
+        }
+      ],
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "artifactName": "${productName}-${version}-${arch}-Setup.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "静视",
+      "include": "build/installer.nsh",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "createDesktopShortcut": false,
+      "runAfterFinish": true,
+      "unicode": true,
+      "allowElevation": true
+    }
+  },
+  "allowScripts": {
+    "electron": true
+  }
+}

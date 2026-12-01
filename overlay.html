@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>静视遮罩</title>
+<style>
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:100%;height:100%;background:transparent;overflow:hidden;
+    font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;
+    -webkit-user-select:none;user-select:none;cursor:default;-webkit-font-smoothing:antialiased}
+  .layer{position:fixed;inset:0;pointer-events:none}
+
+  #vignette{background:radial-gradient(ellipse 76% 96% at 50% 50%,
+    rgba(8,10,12,0) 30%, rgba(8,10,12,.5) 66%, rgba(8,10,12,.96) 100%);
+    opacity:0}
+
+  #sideL,#sideR{top:0;bottom:0;width:0;opacity:0}
+  #sideL{left:0;background:linear-gradient(90deg, rgba(8,10,12,.95), rgba(8,10,12,0))}
+  #sideR{right:0;background:linear-gradient(270deg, rgba(8,10,12,.95), rgba(8,10,12,0))}
+
+  #warm{background:#FFB07A;opacity:0}
+
+  #horizon{top:50%;height:2px;opacity:0;
+    background:linear-gradient(90deg, rgba(255,255,255,0), rgba(255,255,255,.95) 24%, rgba(255,255,255,.95) 76%, rgba(255,255,255,0))}
+
+  #crosshair{left:50%;top:50%;width:0;height:0;opacity:0}
+  #crosshair .dot{position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px 0 0 -2.5px;
+    border-radius:50%;background:rgba(255,255,255,.96);box-shadow:0 0 0 1px rgba(0,0,0,.55)}
+  #crosshair .v,#crosshair .h{position:absolute;left:50%;top:50%;background:rgba(255,255,255,.9);
+    box-shadow:0 0 2px rgba(0,0,0,.55)}
+  #crosshair .v{width:1.6px;margin-left:-.8px;transform:translateY(-50%)}
+  #crosshair .h{height:1.6px;margin-top:-.8px;transform:translateX(-50%)}
+  #crosshair.dot .v,#crosshair.dot .h{display:none}
+
+  #breath{left:auto;top:auto;right:84px;bottom:78px;width:150px;height:180px;
+    display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:12px;opacity:0;
+    transition:opacity .4s ease}
+  #breath .ring{width:104px;height:104px;border-radius:50%;border:2px solid rgba(255,255,255,.85);
+    box-shadow:0 0 24px rgba(255,255,255,.12), inset 0 0 24px rgba(255,255,255,.08);
+    transform:scale(1)}
+  #breath .label{font-size:11px;letter-spacing:3px;color:rgba(255,255,255,.72);
+    text-shadow:0 1px 3px rgba(0,0,0,.5)}
+
+  #reminder{left:50%;top:64px;transform:translateX(-50%);width:auto;opacity:0;
+    transition:opacity .28s ease;inset:64px auto auto 50%}
+  #reminder .card{background:rgba(20,23,26,.9);border:1px solid rgba(255,255,255,.12);
+    border-radius:14px;padding:15px 24px;text-align:center;
+    box-shadow:0 18px 44px rgba(0,0,0,.45);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+  #reminder h4{font-size:14.5px;font-weight:600;color:#fff;letter-spacing:.4px}
+  #reminder p{margin-top:5px;font-size:12px;color:rgba(226,230,228,.72);font-weight:300;letter-spacing:.2px}
+</style>
+</head>
+<body>
+<div class="layer" id="vignette"></div>
+<div class="layer" id="sideL"></div>
+<div class="layer" id="sideR"></div>
+<div class="layer" id="warm"></div>
+<div class="layer" id="horizon"></div>
+<div class="layer" id="crosshair">
+  <span class="dot"></span><span class="v"></span><span class="h"></span>
+</div>
+<div class="layer" id="breath">
+  <div class="ring" id="breathRing"></div>
+  <div class="label" id="breathLabel">吸气</div>
+</div>
+<div class="layer" id="reminder">
+  <div class="card">
+    <h4>该休息一下了</h4>
+    <p>看向 6 米外，保持 20 秒，让眼睛放松</p>
+  </div>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  var bridge = window.appBridge || null;
+  var DEFAULTS = {
+    overlayOn:true, autoFullscreen:true,
+    vignette:0.4, sideMask:0.25,
+    crosshair:true, crossType:'dot', crossSize:18, crossOpacity:0.85,
+    horizon:false, horizonPos:0.5, horizonOpacity:0.5,
+    warm:false, warmStrength:0.45,
+    breathing:false, breathRate:5,
+    restEnabled:true, restMinutes:20
+  };
+  var S = Object.assign({}, DEFAULTS, (bridge && bridge.initialSettings) || {});
+
+  var vignette = document.getElementById('vignette');
+  var sideL = document.getElementById('sideL');
+  var sideR = document.getElementById('sideR');
+  var warm = document.getElementById('warm');
+  var horizon = document.getElementById('horizon');
+  var crosshair = document.getElementById('crosshair');
+  var breath = document.getElementById('breath');
+  var breathRing = document.getElementById('breathRing');
+  var breathLabel = document.getElementById('breathLabel');
+  var reminder = document.getElementById('reminder');
+
+  function apply(){
+    vignette.style.opacity = (Number(S.vignette) * 0.94).toFixed(3);
+
+    var sidePct = (8 + 34 * Number(S.sideMask)).toFixed(1) + '%';
+    sideL.style.width = sidePct;
+    sideR.style.width = sidePct;
+    sideL.style.opacity = (Number(S.sideMask) * 0.94).toFixed(3);
+    sideR.style.opacity = (Number(S.sideMask) * 0.94).toFixed(3);
+
+    warm.style.opacity = S.warm ? (Number(S.warmStrength) * 0.22).toFixed(3) : '0';
+
+    horizon.style.display = S.horizon ? 'block' : 'none';
+    horizon.style.top = (Number(S.horizonPos) * 100).toFixed(1) + '%';
+    horizon.style.opacity = Number(S.horizonOpacity).toFixed(2);
+
+    crosshair.style.display = S.crosshair ? 'block' : 'none';
+    crosshair.style.opacity = Number(S.crossOpacity).toFixed(2);
+    crosshair.style.width = Number(S.crossSize) + 'px';
+    crosshair.style.height = Number(S.crossSize) + 'px';
+    var vBar = crosshair.querySelector('.v');
+    var hBar = crosshair.querySelector('.h');
+    vBar.style.height = Number(S.crossSize) + 'px';
+    hBar.style.width = Number(S.crossSize) + 'px';
+    crosshair.classList.toggle('dot', S.crossType !== 'cross');
+
+    if(S.breathing){
+      breath.style.opacity = '1';
+      startBreath();
+    }else{
+      breath.style.opacity = '0';
+      stopBreath();
+    }
+
+    if(!S.restEnabled){
+      hideReminder();
+      restSeconds = 0;
+    }
+  }
+
+  /* 呼吸环 */
+  var rafId = null;
+  var breathStart = 0;
+
+  function startBreath(){
+    if(rafId) return;
+    breathStart = performance.now();
+    rafId = requestAnimationFrame(tickBreath);
+  }
+  function stopBreath(){
+    if(rafId) cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+  function tickBreath(now){
+    if(!S.breathing || document.hidden){
+      rafId = null;
+      return;
+    }
+    var rate = Math.max(3, Math.min(8, Number(S.breathRate) || 5));
+    var cycle = 60000 / rate;
+    var p = ((now - breathStart) % cycle) / cycle;
+    var scale;
+    var label;
+    if(p < 0.4){
+      scale = 1 + 0.14 * (p / 0.4);
+      label = '吸气';
+    }else if(p < 0.5){
+      scale = 1.14;
+      label = '屏住';
+    }else{
+      scale = 1.14 - 0.14 * ((p - 0.5) / 0.5);
+      label = '呼气';
+    }
+    breathRing.style.transform = 'scale(' + scale.toFixed(3) + ')';
+    if(breathLabel.textContent !== label) breathLabel.textContent = label;
+    rafId = requestAnimationFrame(tickBreath);
+  }
+
+  /* 休息提醒：只在遮罩可见时计时 */
+  var restSeconds = 0;
+  var reminderTimer = null;
+  var visible = false;
+
+  function showReminder(){
+    reminder.style.opacity = '1';
+    clearTimeout(reminderTimer);
+    reminderTimer = setTimeout(hideReminder, 10000);
+  }
+  function hideReminder(){
+    reminder.style.opacity = '0';
+  }
+
+  setInterval(function(){
+    if(!visible) return;
+    if(!S.restEnabled) return;
+    if(!S.overlayOn) return;
+    restSeconds += 1;
+    var limit = Math.max(1, Number(S.restMinutes) || 20) * 60;
+    if(restSeconds >= limit){
+      restSeconds = 0;
+      showReminder();
+    }
+  }, 1000);
+
+  document.addEventListener('visibilitychange', function(){
+    visible = !document.hidden;
+    if(!visible){
+      restSeconds = 0;
+      hideReminder();
+      stopBreath();
+    }else if(S.breathing){
+      startBreath();
+    }
+  });
+
+  function applyStatus(st){
+    if(!st) return;
+    if(st.visible && !visible){
+      visible = true;
+      restSeconds = 0;
+      if(S.breathing) startBreath();
+    }else if(!st.visible && visible){
+      visible = false;
+      restSeconds = 0;
+      hideReminder();
+      stopBreath();
+    }
+  }
+
+  if(bridge){
+    if(bridge.getSettings){
+      bridge.getSettings().then(function(next){
+        if(next){
+          S = Object.assign(S, next);
+          apply();
+        }
+      }, function(){});
+    }
+    if(bridge.onSettingsChange){
+      bridge.onSettingsChange(function(next){
+        if(!next) return;
+        S = Object.assign(S, next);
+        apply();
+      });
+    }
+    if(bridge.getOverlayStatus){
+      bridge.getOverlayStatus().then(applyStatus, function(){});
+    }
+    if(bridge.onOverlayStatus) bridge.onOverlayStatus(applyStatus);
+  }
+
+  apply();
+  visible = !document.hidden;
+})();
+</script>
+</body>
+</html>

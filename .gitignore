@@ -1,13 +1,8 @@
-# 构建产物
-CalmSight.exe
-*.exe
-obj/
-bin/
+# 依赖与构建产物
+node_modules/
+release/
 
 # 本地临时文件
+*.log
 _*.png
-*.user
-.vs/
-
-# 安装包产物
-release/
+.screenshots/
