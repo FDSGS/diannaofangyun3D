@@ -7,6 +7,7 @@ const REPO = 'FDSGS/diannaofangyun3D';
 const REPO_URL = `https://github.com/${REPO}`;
 const RELEASES_URL = `${REPO_URL}/releases`;
 const API_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
+const ATOM_URL = `${REPO_URL}/releases.atom`;
 
 const THEME_BACKGROUNDS = { light: '#E9ECEA', mist: '#CBD2CE', dark: '#161A18' };
 
@@ -504,77 +505,165 @@ async function fetchWithTimeout(url, options, timeoutMs) {
   }
 }
 
+function withCacheBust(url) {
+  return `${url}${url.includes('?') ? '&' : '?'}cb=${Date.now()}`;
+}
+
+function errorText(error) {
+  if (!error) return '未知错误';
+  if (error.name === 'AbortError') return '请求超时';
+  return error.message || String(error);
+}
+
+function decodeXml(value) {
+  return String(value || '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+async function fetchText(url, headers, timeoutMs) {
+  const res = await fetchWithTimeout(withCacheBust(url), {
+    cache: 'no-store',
+    headers: Object.assign({
+      'User-Agent': 'CalmSight',
+      'Cache-Control': 'no-cache',
+      Pragma: 'no-cache'
+    }, headers || {})
+  }, timeoutMs);
+  const text = await res.text();
+  return { status: res.status, ok: res.ok, url: res.url || '', text: text || '' };
+}
+
+// Atom 订阅源不受 GitHub API 限流影响，作为版本号的主来源。
+function parseAtomRelease(text) {
+  if (typeof text !== 'string' || !text.includes('<entry')) return null;
+  const entryMatch = /<entry>([\s\S]*?)<\/entry>/.exec(text);
+  const scope = entryMatch ? entryMatch[1] : text;
+  const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/.exec(scope);
+  if (!titleMatch) return null;
+  const tag = decodeXml(titleMatch[1]).trim();
+  if (!tag) return null;
+  const linkMatch = /<link[^>]*href="([^"]+)"/.exec(scope);
+  return { tag, url: linkMatch ? decodeXml(linkMatch[1]) : '' };
+}
+
 async function fetchGithubRelease() {
   const current = app.getVersion();
-  let reason = '';
+  const failures = [];
+  let sawNoRelease = false;
+  let latestTag = '';
+  let latestUrl = '';
+  let notes = '';
+  let publishedAt = '';
 
+  // 1) Atom 订阅源：稳定、无匿名限流，优先读取版本号。
   try {
-    const res = await fetchWithTimeout(API_URL, {
-      headers: {
-        Accept: 'application/vnd.github+json',
-        'User-Agent': 'CalmSight',
-        'Cache-Control': 'no-cache'
-      }
+    const res = await fetchText(ATOM_URL, {
+      Accept: 'application/atom+xml, application/xml;q=0.9, */*;q=0.8'
     });
     if (res.status === 404) {
-      return { ok: true, state: 'no-release', current, url: RELEASES_URL };
+      sawNoRelease = true;
+    } else if (res.ok) {
+      const parsed = parseAtomRelease(res.text);
+      if (parsed) {
+        latestTag = normalizeVersion(parsed.tag);
+        latestUrl = parsed.url;
+      } else if (!res.text.includes('<entry')) {
+        // 订阅源正常返回但没有条目，说明确实还没有发布。
+        sawNoRelease = true;
+      } else {
+        failures.push('订阅源内容无法解析');
+      }
+    } else {
+      failures.push(`订阅源 HTTP ${res.status}`);
     }
-    if (res.ok) {
-      const data = await res.json();
-      const latest = normalizeVersion(data.tag_name || data.name || '');
-      if (!latest) return { ok: true, state: 'no-release', current, url: RELEASES_URL };
-      const available = compareVersions(latest, current) > 0;
-      return {
-        ok: true,
-        state: available ? 'available' : 'latest',
-        current,
-        latest,
-        notes: String(data.body || '').slice(0, 1500),
-        url: data.html_url || RELEASES_URL,
-        publishedAt: data.published_at || ''
-      };
-    }
-    reason = `HTTP ${res.status}`;
   } catch (error) {
-    reason = error && (error.message || String(error));
+    failures.push(`订阅源 ${errorText(error)}`);
   }
 
-  // API 受限或超时：退回网页版 releases/latest，跟随跳转拿版本号。
+  // 2) GitHub API：补充更新说明、发布时间与页面地址；也能独立给出最新版本。
   try {
-    const res = await fetchWithTimeout(`${RELEASES_URL}/latest`, {
-      headers: { 'User-Agent': 'CalmSight', 'Cache-Control': 'no-cache' }
-    });
+    const res = await fetchText(API_URL, { Accept: 'application/vnd.github+json' });
     if (res.status === 404) {
-      return { ok: true, state: 'no-release', current, url: RELEASES_URL };
+      sawNoRelease = true;
+    } else if (res.ok) {
+      let data = null;
+      try {
+        data = JSON.parse(res.text);
+      } catch (error) {
+        data = null;
+      }
+      if (data && !data.draft && !data.prerelease) {
+        const tag = normalizeVersion(data.tag_name || data.name || '');
+        if (tag && (!latestTag || compareVersions(tag, latestTag) > 0)) {
+          latestTag = tag;
+          latestUrl = data.html_url || latestUrl;
+        }
+        if (!latestUrl && data.html_url) latestUrl = data.html_url;
+        notes = String(data.body || '').slice(0, 1500);
+        publishedAt = data.published_at || '';
+      } else if (data) {
+        failures.push('接口只返回了草稿或预发布版本');
+      } else {
+        failures.push('接口返回内容无法解析');
+      }
+    } else {
+      failures.push(`接口 HTTP ${res.status}`);
     }
-    const finalUrl = res.url || '';
-    const match = /\/tag\/([^/?#]+)/.exec(finalUrl);
-    if (match) {
-      const latest = normalizeVersion(decodeURIComponent(match[1]));
-      const available = compareVersions(latest, current) > 0;
-      return {
-        ok: true,
-        state: available ? 'available' : 'latest',
-        current,
-        latest,
-        notes: '',
-        url: `${REPO_URL}/releases/tag/${match[1]}`
-      };
-    }
-    if (res.ok) {
-      return { ok: true, state: 'no-release', current, url: RELEASES_URL };
-    }
-    reason = `HTTP ${res.status}`;
   } catch (error) {
-    reason = error && (error.message || String(error));
+    failures.push(`接口 ${errorText(error)}`);
+  }
+
+  // 3) 发布页兜底：跟随 /releases/latest 跳转取版本号。
+  if (!latestTag) {
+    try {
+      const res = await fetchText(`${RELEASES_URL}/latest`);
+      if (res.status === 404) {
+        sawNoRelease = true;
+      } else if (res.ok) {
+        const match = /\/tag\/([^/?#]+)/.exec(res.url || '');
+        if (match) {
+          const tag = decodeURIComponent(match[1]);
+          latestTag = normalizeVersion(tag);
+          latestUrl = `${REPO_URL}/releases/tag/${match[1]}`;
+        } else {
+          failures.push('发布页未返回版本号');
+        }
+      } else {
+        failures.push(`发布页 HTTP ${res.status}`);
+      }
+    } catch (error) {
+      failures.push(`发布页 ${errorText(error)}`);
+    }
+  }
+
+  if (latestTag) {
+    const available = compareVersions(latestTag, current) > 0;
+    return {
+      ok: true,
+      state: available ? 'available' : 'latest',
+      current,
+      latest: latestTag,
+      notes,
+      url: latestUrl || `${REPO_URL}/releases/tag/v${latestTag}`,
+      publishedAt
+    };
+  }
+
+  // 只有权威来源明确表示“没有发布”时才报 no-release，其余一律如实报错。
+  if (sawNoRelease) {
+    return { ok: true, state: 'no-release', current, url: RELEASES_URL };
   }
 
   return {
     ok: false,
     state: 'error',
     current,
-    message: '暂时连不上 GitHub，请稍后再试。也可以点“在浏览器打开”手动查看。',
-    detail: reason
+    message: '网络或 GitHub 接口暂时不可用，没能读到发布版本信息。请检查网络后重试，也可以点“在浏览器打开”手动查看。',
+    detail: failures.join('；') || '没有可用的更新来源'
   };
 }
 
