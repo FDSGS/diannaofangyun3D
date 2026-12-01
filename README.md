@@ -39,6 +39,22 @@ npm run dist:win
 
 安装包输出到 `release/`，NSIS 向导中可选择安装目录、缓存目录与设置数据目录。
 
+## 发布到 GitHub Release
+
+仓库内置 `.github/workflows/build.yml`，做法与个人工作台一致：由 GitHub Actions 在云端打包并发布，不使用本地凭据。
+
+1. 打标签并推送：
+
+```bash
+git tag v1.1.1
+git push origin v1.1.1
+```
+
+2. Actions 在 `windows-latest` 上执行 `npm ci` 和 `npx electron-builder --win --publish never`
+3. 构建完成后由 `softprops/action-gh-release` 自动创建 Release，附上安装包与 blockmap
+
+也可以在仓库 Actions 页面手动运行 `build` 工作流。
+
 ## 检查更新
 
 「帮助 → 检查更新」会通过 GitHub Releases 读取最新版本：
