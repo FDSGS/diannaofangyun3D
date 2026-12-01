@@ -8,3 +8,6 @@ bin/
 _*.png
 *.user
 .vs/
+
+# 安装包产物
+release/

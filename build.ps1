@@ -11,6 +11,7 @@ $sources = Get-ChildItem -Path (Join-Path $PSScriptRoot "src") -Filter *.cs | Fo
 $out = Join-Path $PSScriptRoot "CalmSight.exe"
 
 & $csc /nologo /target:winexe /platform:anycpu /optimize+ /codepage:65001 /out:"$out" `
+    /win32icon:"$PSScriptRoot\assets\icon-light.ico" `
     /r:"$wpf\PresentationFramework.dll" `
     /r:"$wpf\PresentationCore.dll" `
     /r:"$wpf\WindowsBase.dll" `

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -59,6 +60,18 @@ namespace CalmSight
             watch = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             watch.Tick += delegate { SyncOverlayVisibility(); };
             watch.Start();
+
+            var updateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+            updateTimer.Tick += delegate
+            {
+                updateTimer.Stop();
+                Updater.Check(delegate (UpdateInfo info)
+                {
+                    if (info == null || !info.Newer) return;
+                    Dispatcher.BeginInvoke(new Action(delegate { ShowUpdate(info); }));
+                });
+            };
+            updateTimer.Start();
 
             saveDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
             saveDebounce.Tick += delegate
@@ -959,6 +972,31 @@ namespace CalmSight
             sp.Children.Add(AboutRow("微信", "18625698675", "18625698675"));
             sp.Children.Add(AboutRow("邮箱", "1316737309@qq.com", "1316737309@qq.com"));
 
+            var verRow = new Grid { Margin = new Thickness(0, 16, 0, 0) };
+            verRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            verRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            verRow.Children.Add(Ui.T("版本 v" + Updater.Version, 10.5, T.TextFaint));
+
+            var check = new SoftButton("检查更新", BtnKind.Ghost);
+            check.Padding = new Thickness(10, 5, 10, 5);
+            check.Clicked += delegate
+            {
+                check.SetText("检查中…");
+                Updater.Check(delegate (UpdateInfo info)
+                {
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        check.SetText("检查更新");
+                        if (info == null) ShowToast("无法连接 GitHub，请稍后再试");
+                        else if (info.Newer) ShowUpdate(info);
+                        else ShowToast("已是最新版本 v" + Updater.Version);
+                    }));
+                });
+            };
+            Grid.SetColumn(check, 1);
+            verRow.Children.Add(check);
+            sp.Children.Add(verRow);
+
             var note = Ui.T("纯本地运行，不联网、不读取或修改游戏文件。只在屏幕上叠加一层可点击穿透的视觉遮罩。", 10.5, T.TextFaint);
             note.Margin = new Thickness(0, 18, 0, 0);
             sp.Children.Add(note);
@@ -1044,6 +1082,31 @@ namespace CalmSight
 
         private void ShowConfirm(string title, string message, string okText, Action onOk)
         {
+            ShowDialog(title, message, "取消", okText, onOk);
+        }
+
+        private void ShowUpdate(UpdateInfo info)
+        {
+            ShowDialog("发现新版本 v" + info.Version,
+                "当前版本 v" + Updater.Version + "，最新版本 v" + info.Version + "。\n\n建议更新到新版本，获得更顺畅的防晕体验。",
+                "稍后",
+                "前往下载",
+                delegate { OpenUrl(info.PageUrl != null ? info.PageUrl : Updater.RepoUrl); });
+        }
+
+        private static void OpenUrl(string url)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            }
+            catch
+            {
+            }
+        }
+
+        private void ShowDialog(string title, string message, string cancelText, string okText, Action onOk)
+        {
             if (host == null) return;
 
             var layer = new Grid { Background = Ui.Bo(Color.FromRgb(8, 12, 10), 0.34) };
@@ -1077,7 +1140,7 @@ namespace CalmSight
                 HorizontalAlignment = HorizontalAlignment.Right,
                 Margin = new Thickness(0, 20, 0, 0)
             };
-            var cancel = new SoftButton("取消", BtnKind.Ghost);
+            var cancel = new SoftButton(cancelText, BtnKind.Ghost);
             cancel.Margin = new Thickness(0, 0, 10, 0);
             cancel.Clicked += delegate { host.Children.Remove(layer); };
             var ok = new SoftButton(okText, BtnKind.Primary);
