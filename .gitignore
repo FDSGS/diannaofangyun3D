@@ -1,0 +1,10 @@
+# 构建产物
+CalmSight.exe
+*.exe
+obj/
+bin/
+
+# 本地临时文件
+_*.png
+*.user
+.vs/
